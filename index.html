@@ -1,1 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>factorising expressions</title>
 
+<!-- confetti -->
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
+
+<style>
+/* ======================  THEME & BASE  ====================== */
+:root{
+  --brand:#2563eb;
+  --brand-2:#1e40af;
+  --good:#16a34a;
+  --ink:#0f172a;
+  --card:#ffffff;
+
+  /* Dynamic layout vars (JS can override to guarantee fit) */
+  --dyn-size: initial;
+  --dyn-offy: initial;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;
+  color:var(--ink);
+  background:
+    radial-gradient(1200px 600px at 50% -20%, #fef3c7 0%, transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, #e0f2fe 0%, transparent 60%),
+    radial-gradient(900px 600px at 110% 110%, #dcfce7 0%, transparent 60%),
+    #f8fafc;
+  overflow:hidden; /* no scroll; we fit everything */
+}
+
+/* ======================  APP LAYOUT (NO OVERLAP)  ====================== */
+#app{
+  height:100vh; width:100vw;
+  display:grid;
+  grid-template-rows:
+    auto   /* title */
+    auto   /* panel */
+    auto   /* expression bar */
+    1fr    /* venn area */
+    auto   /* answer card */
+    auto;  /* controls (buttons) */
+  justify-items:center;
+  align-content:start;
+  gap:10px;
+  padding:10px 16px 8px;
+}
+
+/* ======================  HEADERS & PANEL  ====================== */
+h1{
+  font-size:clamp(1.2rem, 1.2vw + 1rem, 1.9rem);
+  font-weight:900;
+  text-align:center;
+  letter-spacing:.3px;
+  background:linear-gradient(90deg,#0ea5e9,#10b981,#f59e0b);
+  -webkit-background-clip:text; background-clip:text; color:transparent;
+}
+
+#panel{
+  display:flex; gap:12px; align-items:center;
+  background:rgba(255,255,255,.75);
+  padding:8px 14px; border-radius:999px;
+  box-shadow:0 4px 12px rgba(0,0,0,.08);
+  font-weight:700; letter-spacing:.2px;
+}
+#panel span{padding:2px 10px;border-radius:999px;background:#f1f5f9}
+
+/* ======================  EXPRESSION STRIP  ====================== */
+#expr{
+  background:var(--card);
+  padding:12px 20px;
+  border-radius:12px;
+  box-shadow:0 2px 8px rgba(0,0,0,.10);
+  font-size:1.8rem; font-weight:700; white-space:nowrap;
+  min-width:360px; max-width:min(96vw, 980px);
+}
+
+.token{
+  display:inline-block; padding:.35rem .7rem; margin:0 .22rem;
+  background:#e5e7eb; border-radius:.55rem; cursor:grab;
+  transition:transform .15s ease, box-shadow .15s ease;
+}
+.token:hover{outline:2px solid var(--brand); box-shadow:0 2px 8px rgba(37,99,235,.25)}
+.token.used{opacity:.35; cursor:default; pointer-events:none}
+
+/* ======================  VENN DIAGRAM  ====================== */
+/* Centered in its row; bigger but auto-fitted so buttons never go off-screen */
+.venn{
+  position:relative;
+  width:min(94vw, 980px);
+  margin:0 auto;          /* centered horizontally */
+  /* default responsive size + vertical offset (JS may override via --dyn-*) */
+  --size: var(--dyn-size, clamp(260px, 32vw, 420px));
+  --offy: var(--dyn-offy, clamp(10px, 3vh, 60px));
+  height: calc(var(--offy) + var(--size) + 20px); /* ensures circles never overflow this row */
+}
+
+.circle{
+  position:absolute; width:var(--size); height:var(--size); border-radius:50%;
+  border:5px solid #0f172a;
+  background:linear-gradient(180deg, rgba(15,23,42,.04), rgba(15,23,42,.02));
+  box-shadow:inset 0 0 0 6px rgba(255,255,255,.7);
+}
+
+/* >>> Center the two circles as a group around the middle of the Venn area <<< */
+/* union width = 1.6 * size (centers separated by 0.60 * size) */
+.left  { left: calc(50% - (0.8 * var(--size)));                         top: var(--offy) }
+.right { left: calc(50% - (0.8 * var(--size)) + (0.60 * var(--size)));  top: var(--offy) }
+
+.circle .token,
+.venn  .token[data-zone="overlap"]{
+  position:absolute; left:0; top:0;
+  border:2px solid var(--brand); border-radius:9999px;
+  padding:.34rem .86rem; background:#eff6ff;
+  transition:transform .28s cubic-bezier(.25,.8,.4,1);
+  will-change:transform;
+}
+.token.common{ background:#fde68a !important; border-color:#f59e0b !important }
+
+/* ======================  ANSWER CARD  ====================== */
+.answer-card{
+  background:var(--card);
+  border-radius:14px;
+  box-shadow:0 6px 18px rgba(0,0,0,.12);
+  padding:12px 16px;
+  display:flex; flex-wrap:wrap; align-items:center; gap:.75rem;
+  font-size:1.25rem; position:relative;
+  max-width:min(96vw, 980px);
+}
+.answer-card::before{
+  content:""; position:absolute; inset:0 0 0 auto; width:6px; border-radius:14px;
+  background:linear-gradient(#10b981,#06b6d4); opacity:.8;
+}
+.answer-card input, .answer-card select{
+  padding:.55rem .7rem; width:7rem; font-size:inherit; text-align:center;
+  border:2px solid #c1d2ff; border-radius:.6rem; background:#f5f8ff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7);
+}
+.answer-card input:focus{outline:none; border-color:var(--brand); background:#fff}
+.big-bracket{font-size:2.2rem; font-weight:800; line-height:1}
+#powerPad{display:flex; gap:.4rem; margin-top:.55rem; align-items:center}
+.pow-btn{
+  padding:.28rem .6rem; font-size:1.1rem; border:2px solid var(--brand);
+  border-radius:.5rem; background:#eff6ff; cursor:pointer; user-select:none
+}
+.pow-btn:hover{background:#dbeafe}
+#feedback{font-weight:800; margin-top:.45rem; min-width:110px; color:var(--good)}
+.answer-card.bad{animation:flash .9s}
+@keyframes flash{0%{box-shadow:0 0 0 3px #fecaca}100%{box-shadow:0 6px 18px rgba(0,0,0,.12)}}
+
+/* ======================  BUTTONS  ====================== */
+button{cursor:pointer}
+.controls{
+  display:flex; gap:10px; align-items:center;
+  margin-top:-2px;       /* nudge up a little so they never feel “off-screen” */
+}
+#checkBtn,#nextBtn{
+  padding:.7rem 1.4rem; font-size:1.05rem; border:none; border-radius:.65rem;
+  background:var(--brand); color:#fff; font-weight:800;
+  letter-spacing:.2px; box-shadow:0 6px 14px rgba(37,99,235,.25)
+}
+#checkBtn:hover,#nextBtn:hover{background:var(--brand-2)}
+
+/* ======================  SETUP OVERLAY  ====================== */
+.overlay{
+  position:fixed; inset:0; background:rgba(2,6,23,.55);
+  display:flex; align-items:center; justify-content:center;
+  visibility:hidden; opacity:0; transition:opacity .25s ease; z-index:9999;
+}
+.overlay.show{visibility:visible; opacity:1}
+.dialog{
+  background:#ffffff; padding:26px 32px; border-radius:14px;
+  box-shadow:0 8px 24px rgba(0,0,0,.28); text-align:center;
+  max-width:340px; width:92%;
+}
+.dialog h2{margin-top:0; font-size:1.5rem; color:#003360}
+.dialog label{display:block; margin:.75rem 0 .3rem}
+.dialog select,.dialog input[type=number]{
+  width:100%; padding:.52rem .62rem; border:2px solid #0077ff;
+  border-radius:8px; font-size:1rem;
+}
+.dialog button{width:100%; margin-top:.9rem; font-size:1.06rem; font-weight:800}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <h1>factorising expressions</h1>
+
+  <div id="panel"><span id="timeBox"></span><span id="scoreBox"></span></div>
+
+  <div id="expr"></div>
+
+  <div class="venn" id="venn">
+    <div class="circle left"  id="left"></div>
+    <div class="circle right" id="right"></div>
+  </div>
+
+  <!-- answer card -->
+  <div class="answer-card" id="card">
+    <input id="hcf" placeholder="HCF"><span class="big-bracket">(</span>
+    <input id="term1" placeholder="term 1">
+    <!-- Selector stays default at + for each question -->
+    <select id="sign"><option value="+">+</option><option value="-">-</option></select>
+    <input id="term2" placeholder="term 2"><span class="big-bracket">)</span>
+
+    <div id="powerPad">
+      <span>Add&nbsp;power:</span>
+      <button class="pow-btn">²</button><button class="pow-btn">³</button>
+      <button class="pow-btn">⁴</button><button class="pow-btn">⁵</button>
+      <button class="pow-btn">⁶</button><button class="pow-btn">⁷</button>
+      <button class="pow-btn">⁸</button>
+    </div>
+
+    <div id="feedback"></div>
+  </div>
+
+  <div class="controls">
+    <button id="checkBtn">Check answer</button>
+    <button id="nextBtn">Next question ▶</button>
+  </div>
+</div>
+
+<!-- setup overlay -->
+<div class="overlay show" id="setupOv">
+  <div class="dialog">
+    <h2>Game setup</h2>
+
+    <label>Mode</label>
+    <select id="modeSel">
+      <option value="time">Timed</option>
+      <option value="target">Target score</option>
+    </select>
+
+    <div id="timeOpts">
+      <label>Time limit</label>
+      <select id="timeSel">
+        <option value="300">5&nbsp;min</option>
+        <option value="600" selected>10&nbsp;min</option>
+        <option value="900">15&nbsp;min</option>
+        <option value="-1">No&nbsp;limit</option>
+      </select>
+    </div>
+
+    <div id="targetOpts" style="display:none;">
+      <label>Target correct answers</label>
+      <input id="targetInput" type="number" min="1" value="10">
+    </div>
+
+    <button id="beginBtn">Begin</button>
+  </div>
+</div>
+
+<script>
+/* ======================  QUICK HELPERS  ====================== */
+const $=sel=>document.querySelector(sel);
+const app=$('#app');
+const expr=$('#expr'), venn=$('#venn'), left=$('#left'), right=$('#right'),
+      check=$('#checkBtn'), next=$('#nextBtn'), card=$('#card'),
+      hcfInp=$('#hcf'), t1Inp=$('#term1'), t2Inp=$('#term2'), signSel=$('#sign'),
+      timeBox=$('#timeBox'), scoreBox=$('#scoreBox'), feedback=$('#feedback'),
+      controls=$('.controls');
+
+let uid=0, correctAns=null, playing=false,
+    timerId=null, limit=-1, secs=0, score=0, targetMode=false, targetVal=0;
+
+/* superscript map */
+const sup={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'},
+      toSup=n=>[...String(n)].map(d=>sup[d]).join('');
+
+/* ======================  MATH HELPERS  ====================== */
+const primes=n=>{const o=[];let d=2,m=n;while(m>1){while(m%d===0){o.push(d);m/=d}d++;if(d*d>m&&m>1){o.push(m);break}}return o;}
+const vars=['x','y','z'], rand=(a,b)=>Math.floor(Math.random()*(b-a+1))+a,
+      inside=(x,y,r)=>{const cx=r.left+r.width/2,cy=r.top+r.height/2,rad=r.width/2;return (x-cx)**2+(y-cy)**2<=rad*rad},
+      gcd=(a,b)=>b?gcd(b,a%b):a, fmt=s=>`${String(s/60|0).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+
+/* Prime/composite helpers (never both prime; sometimes exactly one prime) */
+const isPrime=n=>{
+  if(n<2) return false;
+  if(n%2===0) return n===2;
+  for(let i=3;i*i<=n;i+=2) if(n%i===0) return false;
+  return true;
+};
+const countPrimeFactors=n=>{
+  let m=n, d=2, c=0;
+  while(m>1){
+    while(m%d===0){c++; m/=d}
+    d++;
+    if(d*d>m){ if(m>1){c++; break;} }
+  }
+  return c;
+};
+const randPrimeInRange=(lo,hi)=>{
+  const arr=[];for(let i=lo;i<=hi;i++) if(isPrime(i)) arr.push(i);
+  return arr[Math.floor(Math.random()*arr.length)];
+};
+const randCompositeInRange=(lo,hi,maxPF=3)=>{
+  while(true){
+    const n=rand(lo,hi);
+    if(!isPrime(n) && countPrimeFactors(n)<=maxPF) return n;
+  }
+};
+function chooseCoefficients(){
+  const onePrime = Math.random()<0.5;
+  if(onePrime){
+    const p = randPrimeInRange(6,60);
+    const c = randCompositeInRange(6,60,3);
+    return Math.random()<0.5 ? [p,c] : [c,p];
+  }else{
+    return [randCompositeInRange(6,60,3), randCompositeInRange(6,60,3)];
+  }
+}
+
+/* ======================  TOKEN FACTORY  ====================== */
+function make({cat,val,pow=1,grp,zone='expr'}){ const el=document.createElement('span');
+  el.className='token';
+  el.textContent=cat==='const' ? val : val + (pow>1?toSup(pow):'');
+  Object.assign(el.dataset,{cat,val,pow,grp,zone,uid:++uid});
+  el.draggable=true;
+
+  /* drag start */
+  el.addEventListener('dragstart',e=>{
+    ['uid','val','grp','zone','pow'].forEach(k=>e.dataTransfer.setData(k,el.dataset[k]));
+    /* leave a static clone so source item appears to stay */
+    const r=el.getBoundingClientRect();
+    const hold=el.cloneNode(true);
+    hold.style.cssText=`position:fixed;left:${r.left}px;top:${r.top}px;pointer-events:none;opacity:.85;z-index:9999`;
+    document.body.appendChild(hold);
+    el._hold=hold;
+    e.dataTransfer.setDragImage(el,0,0);
+  });
+  el.addEventListener('dragend',()=>{el._hold&&el._hold.remove();});
+
+  /* split on click */
+  el.addEventListener('click',()=>{const p=el.parentNode,after=el.nextSibling;
+    if(el.dataset.cat==='var'&&+el.dataset.pow>1){
+      for(let i=0;i<+el.dataset.pow;i++){
+        const n=make({cat:'var',val:el.dataset.val,pow:1,grp:el.dataset.grp,zone:el.dataset.zone});
+        p.insertBefore(n,after); clonePos(el,n); }
+      el.remove();
+    }else if(el.dataset.cat==='const'&&+el.dataset.val>1){
+      primes(+el.dataset.val).forEach(pr=>{
+        const n=make({cat:'const',val:pr,pow:1,grp:el.dataset.grp,zone:el.dataset.zone});
+        p.insertBefore(n,after); clonePos(el,n);
+      });
+      el.remove();
+    }
+  });
+  return el;
+}
+
+/* keep relative position when duplicating inside venn */
+function clonePos(src,dst){
+  if(src.dataset.zone==='expr') return;
+  dst.style.left      = src.style.left;
+  dst.style.top       = src.style.top;
+  dst.style.transform = src.style.transform;
+  const R=25;
+  clonePos._i=(clonePos._i||0)+1;
+  const deg=(clonePos._i*137.50776405)%360, rad=deg*Math.PI/180;
+  const dx=Math.round(R*Math.cos(rad)), dy=Math.round(R*Math.sin(rad));
+  dst.style.transform += ` translate(${dx}px,${dy}px)`;
+}
+
+/* ======================  BUILD QUESTION / ANSWER  ====================== */
+function term(g, coeff){
+  const list=[{cat:'const',val:coeff,pow:1}];
+  vars.forEach(v=>{const p=rand(0,3); if(p) list.push({cat:'var',val:v,pow:p})});
+  return list.map(t=>({...t,grp:g}));
+}
+function buildString(c,v){
+  const a=[]; if(c>1)a.push(c);
+  vars.forEach(x=>{const p=v[x]||0; p===1?a.push(x):p>1&&a.push(x+toSup(p));});
+  return a.join('');
+}
+function computeAnswer(A,B,signChar){
+  const cA=A.find(t=>t.cat==='const').val, cB=B.find(t=>t.cat==='const').val, h=gcd(cA,cB);
+  const hv={}; vars.forEach(v=>hv[v]=Math.min((A.find(t=>t.cat==='var'&&t.val===v)||{pow:0}).pow,(B.find(t=>t.cat==='var'&&t.val===v)||{pow:0}).pow));
+  const hcf=buildString(h,hv)||'1';
+  function rest(T){
+    const obj={}, c=T.find(t=>t.cat==='const').val/h;
+    vars.forEach(v=>obj[v]=(T.find(t=>t.cat==='var'&&t.val===v)||{pow:0}).pow-hv[v]);
+    return buildString(c,obj)||'1';
+  }
+  return {hcf,term1:rest(A),term2:rest(B),sign:signChar};
+}
+
+function newQ(){
+  expr.innerHTML=''; [...venn.querySelectorAll('.token')].forEach(t=>t.remove());
+  [hcfInp,t1Inp,t2Inp].forEach(i=>i.value=''); feedback.textContent=''; card.classList.remove('bad');
+
+  const [cA,cB]=chooseCoefficients();
+  const A=term('A', cA), B=term('B', cB);
+  const signChar=Math.random()<0.5?'+':'-'; // expression shows true sign
+
+  A.forEach(t=>expr.appendChild(make(t))); expr.append(` ${signChar} `); B.forEach(t=>expr.appendChild(make(t)));
+
+  /* selector stays on '+' so students must change it when needed */
+  signSel.value='+';
+
+  correctAns=computeAnswer(A,B,signChar);
+  check.disabled=false;
+
+  adjustLayout(); /* ensure nothing ever goes off-screen */
+}
+
+/* ======================  DnD PLACEMENT  ====================== */
+function place(el,x,y,par){
+  const b=par.getBoundingClientRect(), dx=x-b.left, dy=y-b.top;
+  el.style.transition='none';
+  el.style.transform=`translate3d(${dx}px,${dy}px,0)`;
+  par.appendChild(el);
+  requestAnimationFrame(()=>el.style.transition='transform .28s cubic-bezier(.25,.8,.4,1)');
+}
+venn.addEventListener('dragover',e=>e.preventDefault());
+venn.addEventListener('drop',e=>{
+  e.preventDefault();
+  const {clientX:x,clientY:y}=e,
+        L=inside(x,y,left.getBoundingClientRect()),
+        R=inside(x,y,right.getBoundingClientRect());
+  if(!L&&!R) return;
+
+  const val=e.dataTransfer.getData('val'),
+        grp=e.dataTransfer.getData('grp'),
+        powStr=e.dataTransfer.getData('pow'),
+        pow=+powStr,
+        uid=e.dataTransfer.getData('uid'),
+        from=e.dataTransfer.getData('zone'),
+        drag=document.querySelector(`.token[data-uid="${uid}"]`);
+
+  if(from==='expr') drag.classList.add('used');
+
+  let zone,par; if(L&&R){zone='overlap';par=venn;} else if(L){zone='left';par=left;} else {zone='right';par=right;}
+
+  if(zone==='overlap'){
+    /* must match val AND pow across groups */
+    const mate=[...venn.querySelectorAll(`.token[data-zone="overlap"][data-val="${val}"][data-pow="${powStr}"][data-grp]`)]
+               .find(t=>t.dataset.grp!==grp && !t.classList.contains('common'));
+    if(mate){
+      mate.remove();
+      if(from!=='expr') drag.remove();
+      const core=make({cat:drag.dataset.cat,val,pow,grp:'AB',zone:'overlap'});
+      core.classList.add('common');
+      place(core,x,y,venn);
+      return;
+    }
+    const copy=(from==='expr')?make({cat:drag.dataset.cat,val,pow,grp,zone:'overlap'}):drag;
+    copy.dataset.zone='overlap'; place(copy,x,y,par); return;
+  }
+  const tgt=(from==='expr')?make({cat:drag.dataset.cat,val,pow,grp,zone}):drag;
+  tgt.dataset.zone=zone; place(tgt,x,y,par);
+});
+
+/* ======================  CONFETTI  ====================== */
+const conf=opts=>window.confetti(opts);
+function burst(big=false){
+  conf({particleCount:big?420:120,spread:big?95:70,origin:{y:.65}});
+}
+
+/* ======================  NORMALISER  ====================== */
+const norm=str=>{
+  let s=(str||'').replace(/\s+/g,'');
+  if(!s) return '';
+  const supToDigit={'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9'};
+  let coeff=1;
+  s=s.replace(/(\d+)/g,(m)=>{coeff*=parseInt(m,10);return '';});
+  const vPow={x:0,y:0,z:0};
+  for(let i=0;i<s.length;i++){
+    const ch=s[i];
+    if(vPow.hasOwnProperty(ch)){
+      let pStr=''; let j=i+1;
+      while(j<s.length && supToDigit.hasOwnProperty(s[j])){ pStr+=supToDigit[s[j]]; j++; }
+      const p=pStr?parseInt(pStr,10):1;
+      vPow[ch]+=p; i=j-1;
+    }
+  }
+  const digitToSup={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+  const makeSup=n=>[...String(n)].map(d=>digitToSup[d]).join('');
+  let out='';
+  if(coeff!==1 || !Object.values(vPow).some(v=>v>0)) out+=coeff;
+  ['x','y','z'].forEach(v=>{const p=vPow[v]; if(p>0){ out+=v+(p>1?makeSup(p):''); }});
+  return out;
+};
+
+/* ======================  CHECKING / NAV / TIMER  ====================== */
+check.addEventListener('click',()=>{
+  if(!playing) return;
+  const h=norm(hcfInp.value), a=norm(t1Inp.value), b=norm(t2Inp.value), s=signSel.value,
+        {hcf,term1,term2,sign}=correctAns;
+  const okSign=(s===sign), okH=(h===norm(hcf));
+  const A=norm(term1), B=norm(term2);
+  const okTerms=(sign==='+' && ((a===A&&b===B)||(a===B&&b===A)))
+             || (sign==='-' && (a===A&&b===B));
+  if(okSign && okH && okTerms){
+    feedback.textContent='✅ Correct!'; burst();
+    score++; scoreBox.textContent='Score '+score;
+    if(targetMode && score>=targetVal){ burst(true); finish('🎉 Target reached!'); return; }
+  }else{
+    feedback.textContent='❌ Try again.';
+    card.classList.add('bad'); setTimeout(()=>card.classList.remove('bad'),900);
+  }
+});
+
+next.addEventListener('click',()=>{ newQ(); check.disabled=false; });
+
+function updateTime(){
+  if(limit<0) timeBox.textContent='Time '+fmt(secs);
+  else{
+    const rem=limit-secs;
+    timeBox.textContent='Time '+fmt(rem);
+    if(rem<=0) finish('⏰ Time up!');
+  }
+}
+function startTimer(){ secs=0; updateTime(); timerId=setInterval(()=>{secs++;updateTime();},1000); }
+function stopTimer(){ clearInterval(timerId); timerId=null; }
+
+function finish(msg){
+  playing=false; stopTimer();
+  $('#setupOv h2').textContent=msg;
+  $('#setupOv').classList.add('show');
+  $('#panel').style.visibility='hidden';
+}
+
+/* keypad (same behavior) */
+document.querySelectorAll('.pow-btn').forEach(btn=>btn.addEventListener('mousedown',e=>{
+  const inp=document.activeElement; if(!inp||inp.tagName!=='INPUT'){e.preventDefault();return;}
+  const p=inp.selectionStart, q=inp.selectionEnd;
+  inp.value=inp.value.slice(0,p)+btn.textContent+inp.value.slice(q);
+  inp.setSelectionRange(p+1,p+1); e.preventDefault();
+}));
+document.querySelectorAll('#answer input').forEach(inp=>inp.addEventListener('keydown',e=>{
+  if(sup[e.key]){e.preventDefault();
+    const p=inp.selectionStart,q=inp.selectionEnd;
+    inp.value=inp.value.slice(0,p)+sup[e.key]+inp.value.slice(q);
+    inp.setSelectionRange(p+1,p+1);
+  }
+}));
+
+/* ======================  SETUP OVERLAY  ====================== */
+const modeSel=$('#modeSel'), timeSel=$('#timeSel'), targetInput=$('#targetInput');
+modeSel.onchange=()=>{
+  const t=modeSel.value==='time';
+  $('#timeOpts').style.display=t?'block':'none';
+  $('#targetOpts').style.display=t?'none':'block';
+};
+$('#beginBtn').onclick=()=>{
+  targetMode = (modeSel.value==='target');
+  limit      = targetMode? -1 : parseInt(timeSel.value,10);
+  targetVal  = parseInt(targetInput.value,10)||1;
+  score=0; scoreBox.textContent='Score 0'; $('#panel').style.visibility='visible';
+  $('#setupOv').classList.remove('show');
+  playing=true; newQ(); startTimer(); adjustLayout();
+};
+
+/* ======================  FITTER: keep everything on-screen, centered  ====================== */
+function adjustLayout(){
+  // Calculate how much space is left for the Venn row; shrink it if needed
+  const gap = parseFloat(getComputedStyle(app).rowGap || getComputedStyle(app).gap) || 10;
+  const topH = document.querySelector('h1').offsetHeight + $('#panel').offsetHeight + expr.offsetHeight;
+  const bottomH = card.offsetHeight + controls.offsetHeight;
+  const gaps = gap * 5; // 6 rows -> 5 gaps
+  const padding = 18;
+  const avail = window.innerHeight - (topH + bottomH + gaps + padding);
+
+  const desiredOffy = Math.max(10, Math.min(60, Math.round(window.innerHeight * 0.03)));
+  let size = Math.min(420, Math.max(260, avail - desiredOffy - 20)); // 20 for inner padding of row
+
+  // Fallback if something weird happens
+  if(!isFinite(size)) size = 320;
+
+  // Apply
+  document.documentElement.style.setProperty('--dyn-size', size + 'px');
+  document.documentElement.style.setProperty('--dyn-offy', desiredOffy + 'px');
+}
+window.addEventListener('resize', adjustLayout);
+window.addEventListener('load', adjustLayout);
+</script>
+</body>
+</html>
